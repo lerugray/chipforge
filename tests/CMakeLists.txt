@@ -15,6 +15,7 @@ find_package(GTest CONFIG REQUIRED)
 
 add_library(chipforge_core STATIC
     ${CMAKE_SOURCE_DIR}/src/Effects/TwoPoleResonantLowPass.cpp
+    ${CMAKE_SOURCE_DIR}/src/Effects/Bitcrusher.cpp
 )
 target_include_directories(chipforge_core PUBLIC
     ${CMAKE_SOURCE_DIR}/src
@@ -32,6 +33,7 @@ endif()
 add_executable(chipforge_tests
     test_smoke.cpp
     effects/test_two_pole_lowpass.cpp
+    effects/test_bitcrusher.cpp
 )
 target_link_libraries(chipforge_tests PRIVATE
     chipforge_core

@@ -1,6 +1,9 @@
 #include "AudioEngine.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 #include <algorithm>
+#include <memory>
 
 namespace
 {
@@ -42,6 +45,11 @@ void AudioEngine::prepareToPlay(int samplesPerBlockExpected, double sampleRate)
 }
 
 void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill)
+{
+    renderBlock(bufferToFill);
+}
+
+void AudioEngine::renderBlock(const juce::AudioSourceChannelInfo& bufferToFill)
 {
     // Audio thread — no allocation, no locking, no I/O.
     consumePendingPatternLoad();
@@ -196,4 +204,73 @@ void AudioEngine::consumePendingPatternLoad()
     }
 
     pendingPatternStates[slot].store(PatternSlotFree, std::memory_order_release);
+}
+
+bool AudioEngine::renderToWavFile(const juce::File& outputFile,
+                                  double sampleRate,
+                                  int samplesPerBlock,
+                                  int totalSamples,
+                                  const Pattern& pattern,
+                                  int bpm)
+{
+    if (outputFile == juce::File{} || totalSamples <= 0 || samplesPerBlock <= 0)
+        return false;
+
+    if (!outputFile.getParentDirectory().createDirectory())
+        return false;
+
+    // Reset the pending-pattern machinery so the requested pattern is the only
+    // candidate consumed during the offline render.
+    for (auto& state : pendingPatternStates)
+        state.store(PatternSlotFree, std::memory_order_relaxed);
+    for (auto& sequence : pendingPatternSequences)
+        sequence.store(0, std::memory_order_relaxed);
+    nextPatternSequence.store(0, std::memory_order_relaxed);
+    pendingAuditionCommand.store(NoAuditionCommand, std::memory_order_relaxed);
+
+    prepareToPlay(samplesPerBlock, sampleRate);
+
+    if (!loadPatternForPlayback(pattern))
+        return false;
+
+    transportState.setBpm(bpm);
+    transportState.play();
+
+    juce::AudioBuffer<float> renderBuffer(2, samplesPerBlock);
+    juce::WavAudioFormat wavFormat;
+
+    std::unique_ptr<juce::FileOutputStream> outStream(new juce::FileOutputStream(outputFile));
+    if (!outStream->openedOk())
+        return false;
+
+    std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(outStream.get(),
+                                                                              sampleRate,
+                                                                              2,
+                                                                              16,
+                                                                              {},
+                                                                              0));
+    if (!writer)
+        return false;
+
+    outStream.release(); // The writer now owns the output stream.
+
+    int samplesRemaining = totalSamples;
+    while (samplesRemaining > 0)
+    {
+        const int numThisBlock = std::min(samplesRemaining, samplesPerBlock);
+        juce::AudioSourceChannelInfo info(&renderBuffer, 0, numThisBlock);
+
+        renderBlock(info);
+
+        if (!writer->writeFromAudioSampleBuffer(renderBuffer, 0, numThisBlock))
+        {
+            transportState.stop();
+            return false;
+        }
+
+        samplesRemaining -= numThisBlock;
+    }
+
+    transportState.stop();
+    return true;
 }

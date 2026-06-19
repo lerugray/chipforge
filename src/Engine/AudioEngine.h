@@ -40,6 +40,16 @@ public:
     bool loadPatternForPlayback(const Pattern& pattern);
     int  getPlaybackRow() const noexcept { return playbackRow.load(std::memory_order_relaxed); }
 
+    // Offline render-to-WAV export (non-realtime). Renders the engine output to
+    // a 16-bit stereo WAV file. The transport is driven from a playing state for
+    // the duration of the render. Returns true on success.
+    bool renderToWavFile(const juce::File& outputFile,
+                         double sampleRate,
+                         int samplesPerBlock,
+                         int totalSamples,
+                         const Pattern& pattern,
+                         int bpm);
+
 private:
     static constexpr int PendingPatternSlotCount { 2 };
     static constexpr int PatternSlotFree         { 0 };
@@ -66,6 +76,7 @@ private:
     void renderSynthSlice(const juce::AudioSourceChannelInfo& bufferToFill,
                           int relativeStartSample,
                           int numSamples);
+    void renderBlock(const juce::AudioSourceChannelInfo& bufferToFill);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)
 };
